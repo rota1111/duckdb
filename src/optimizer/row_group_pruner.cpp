@@ -9,8 +9,10 @@
 #include "duckdb/planner/operator/logical_order.hpp"
 #include "duckdb/storage/table/row_group_reorderer.hpp"
 #include "duckdb/catalog/catalog_entry/table_catalog_entry.hpp"
+#include "duckdb/catalog/catalog_entry/duck_table_entry.hpp"
 #include "duckdb/planner/expression/bound_columnref_expression.hpp"
 #include "duckdb/function/table_function_input.hpp"
+#include "duckdb/transaction/local_storage.hpp"
 
 namespace duckdb {
 
@@ -78,6 +80,18 @@ bool RowGroupPruner::TryOptimize(LogicalOperator &op) const {
 		// If there are filters, we only order the row groups but do not prune
 		row_limit.SetInvalid();
 		row_offset.SetInvalid();
+	}
+
+	auto table = logical_get->GetTable();
+	if (table && table->IsDuckTable()) {
+		auto &duck_table = table->Cast<DuckTableEntry>();
+		auto &local_storage = LocalStorage::Get(context, duck_table.catalog);
+		if (local_storage.GetStorage(duck_table.GetStorage())) {
+			// Local storage row groups are scanned by a separate reorderer, so pruning based on the
+			// merged persistent/local partition statistics would skip row groups in both collections.
+			row_limit.SetInvalid();
+			row_offset.SetInvalid();
+		}
 	}
 
 	// We can use the RowGroupReorderer!

@@ -1,0 +1,53 @@
+# name: test/sql/topn/test_top_n_uncommitted_insert_offset_pruner.test
+# description: RowGroupPruner must not prune an ORDER BY/OFFSET scan when the table has uncommitted local rows
+# group: [topn]
+
+statement ok
+CREATE TABLE t (i INT, f DOUBLE PRECISION);
+
+statement ok
+INSERT INTO t VALUES (1, 1.0), (2, 1.0), (3, 1.0), (4, 1.0);
+
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+INSERT INTO t VALUES (-10, 1.0);
+
+# uncommitted row lives in local storage; pruning from merged partition statistics
+# used to skip both the persistent and the local row groups (0 rows instead of 4)
+query IT
+SELECT i, f FROM t ORDER BY i ASC, f ASC OFFSET 1;
+----
+1	1.0
+2	1.0
+3	1.0
+4	1.0
+
+statement ok
+COMMIT;
+
+query IT
+SELECT i, f FROM t ORDER BY i ASC, f ASC OFFSET 1;
+----
+1	1.0
+2	1.0
+3	1.0
+4	1.0
+
+# OFFSET with LIMIT and a NULLS FIRST secondary key in an open transaction
+statement ok
+BEGIN TRANSACTION;
+
+statement ok
+INSERT INTO t VALUES (10, 2.0);
+
+query IT
+SELECT i, f FROM t ORDER BY i ASC NULLS FIRST, f ASC NULLS FIRST LIMIT 3 OFFSET 1;
+----
+2	1.0
+3	1.0
+4	1.0
+
+statement ok
+ROLLBACK;
